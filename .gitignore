@@ -1,0 +1,5 @@
+tv_data/
+fetch.log
+rs_*.log
+resupply.py
+__pycache__/
