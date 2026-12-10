@@ -5,3 +5,4 @@ resupply.py
 __pycache__/
 progress.json
 tvdata_*.js
+progress.json

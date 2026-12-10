@@ -126,6 +126,8 @@ class Shards:
 
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else "all"
+    mode = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] in ("nd", "tx") else ""
+    slice_arg = sys.argv[3] if len(sys.argv) > 3 else (sys.argv[2] if len(sys.argv) > 2 and "/" in sys.argv[2] else "")
     uni = json.load(open(os.path.join(D, "universe.json")))
     exmap = exchange_map()
     shards = Shards()
@@ -160,7 +162,7 @@ def main():
             key = "us" + s.replace(".", "_")
             if key in done_keys: continue
             qq = "us" + s + exmap.get(s, ".OQ")
-            items.append((key, qq, s, r["n"], "tx"))
+            items.append((key, qq, s, r["n"], "nd" if mode == "nd" else "tx"))
     if only in ("etf", "all"):
         for r in uni["usetf"]:
             s = r["c"]
@@ -173,6 +175,10 @@ def main():
             key = "hk" + s
             if key in done_keys: continue
             items.append((key, "hk" + s, s, r["n"], "tx"))
+    # 切片并行: fetch_all.py etf nd 1/2 表示处理 items[1::2]
+    if slice_arg and "/" in slice_arg:
+        a, b = slice_arg.split("/")
+        items = items[int(a)::int(b)]
     print(f"待处理 {len(items)} (已完成跳过 {len(done_keys)})", flush=True)
 
     GROUP = {"us": "美股", "etf": "美股ETF", "hk": "港股"}
@@ -185,9 +191,9 @@ def main():
             if not obj and key.startswith("us"):
                 rows = nd_fetch(disp, "stocks")
                 if rows: obj = norm_nd(rows)
-            time.sleep(0.8)
+            time.sleep(2.2)
         else:
-            rows = nd_fetch(code)
+            rows = nd_fetch(code, "etf" if key.startswith("etf") else "stocks")
             if rows: obj = norm_nd(rows)
             time.sleep(1.0)
         gkey = "etf" if key.startswith("etf") else key[:2]
@@ -198,6 +204,9 @@ def main():
             est = len(json.dumps(obj, ensure_ascii=False)) // 3
             sid = budget_key(est)
             shards.put(sid, key, obj, est)
+            try:
+                json.dump(obj, open(os.path.join(D, "cache", key + ".json"), "w"))
+            except Exception: pass
             prog[key] = sid
             ok += 1
             if ok % 20 == 0:
