@@ -7,6 +7,37 @@ D = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, D)
 from fetch_tv_data import STOCKS
 
+def build_index(data):
+    """INDEX: key -> [disp, name, shard]  (''=内嵌精选, 'PENDING'=无数据)"""
+    prog = {}
+    pf = os.path.join(D, "progress.json")
+    if os.path.exists(pf):
+        prog = json.load(open(pf))
+    uni = json.load(open(os.path.join(D, "universe.json")))
+    idx = {}
+    for k in data:
+        idx[k] = [data[k]["disp"], data[k]["name"], ""]
+    for r in uni["us"]:
+        key = "us" + r["c"].replace(".", "_")
+        if key in idx: continue
+        sid = prog.get(key, "PENDING")
+        idx[key] = [r["c"], r["n"], "" if sid == "PENDING" or sid == "FAIL" else sid]
+    for r in uni["usetf"]:
+        key = "us" + r["c"].replace(".", "_")
+        if key in idx: continue
+        sid = prog.get(key, "PENDING")
+        idx[key] = [r["c"], r["n"], "" if sid == "PENDING" or sid == "FAIL" else sid]
+    for r in uni["hk"]:
+        key = "hk" + r["c"]
+        if key in idx: continue
+        sid = prog.get(key, "PENDING")
+        idx[key] = [r["c"], r["n"], "" if sid == "PENDING" or sid == "FAIL" else sid]
+    raw = json.dumps(idx, ensure_ascii=False, separators=(",",":")).encode("utf-8")
+    b64 = base64.b64encode(gzip.compress(raw, 8)).decode()
+    print(f"INDEX: {len(idx)}条 b64 {len(b64)/1e6:.2f}MB")
+    chunks = [b64[i:i+120] for i in range(0, len(b64), 120)]
+    return '"\n+"'.join(chunks)
+
 def main():
     with open(os.path.join(D,"tv_template.html"), encoding="utf-8") as f:
         tpl = f.read()
@@ -39,7 +70,9 @@ def main():
 
     out = tpl.replace('/*__ECHARTS__*/\n/*__PakoNotNeed__*/', ech)
     out = out.replace('__DATA_B64__', b64w)
-    assert '/*__ECHARTS__*/' not in out and '__DATA_B64__' not in out
+    ib64 = build_index(data)
+    out = out.replace('__INDEX_B64__', ib64)
+    assert '/*__ECHARTS__*/' not in out and '__DATA_B64__' not in out and '__INDEX_B64__' not in out
     fp = os.path.join(D, "TradingView行情看板.html")
     with open(fp, "w", encoding="utf-8") as f:
         f.write(out)

@@ -178,10 +178,14 @@ body{
 <script>
 /* ===== 数据区：gzip+base64 内嵌 ===== */
 const GZ = "__DATA_B64__";
+const IDXGZ = "__INDEX_B64__";
 </script>
 <script>
 /* ================= 1. 数据解压 ================= */
 const SYM = {}; const ORDER = []; const GROUPS = [];
+let INDEX = null;
+window.TVBD = window.TVBD || {};
+const INFLATED = {};
 async function inflate(b64){
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
@@ -201,6 +205,39 @@ async function loadData(){
     SYM[k] = d; ORDER.push(k);
     if(GROUPS.indexOf(d.group)<0) GROUPS.push(d.group);
   }
+  try{
+    INDEX = JSON.parse(await inflate(IDXGZ));
+  }catch(e){ INDEX = null; }
+}
+/* 动态加载分片数据 */
+async function ensureData(key){
+  if(SYM[key]) return true;
+  if(!INDEX) return false;
+  const ent = INDEX[key];
+  if(!ent) return false;
+  const sid = ent[2];
+  if(!sid){ return false; }
+  if(TVBD[sid]){
+    try{
+      const obj = JSON.parse(await inflate(TVBD[sid]));
+      for(const k in obj) SYM[k] = obj[k];
+      TVBD[sid] = null; INFLATED[sid] = 1;
+      return true;
+    }catch(e){ toast('分片数据解压失败'); return false; }
+  }
+  if(INFLATED[sid]) return false;
+  const ok = await new Promise(res=>{
+    const s=document.createElement('script');
+    s.src='tvdata_'+sid+'.js';
+    s.onload=()=>res(true); s.onerror=()=>res(false);
+    document.head.appendChild(s);
+    setTimeout(()=>res(false), 10000);
+  });
+  if(!ok || !TVBD[sid]){
+    toast('缺少数据文件 tvdata_'+sid+'.js —— 请将其与HTML放在同一文件夹');
+    return false;
+  }
+  return ensureData(key);
 }
 
 /* ================= 2. 状态 ================= */
@@ -384,13 +421,14 @@ function updateHeader(hoverIdx){
   const price = rs.c[i], prev = i>0? rs.c[i-1] : rs.o[i];
   const chg = price-prev, pct = prev? chg/prev*100 : 0;
   const cls = chg>0?'u':(chg<0?'d':'n');
+  const disp = (INDEX && INDEX[S.key] && INDEX[S.key][0]) || src.disp;
   $('hdName').textContent = src.name;
-  $('hdCode').textContent = src.disp + ' · ' + src.group;
+  $('hdCode').textContent = disp + ' · ' + src.group;
   $('hdPx').textContent = fmtP(price);
   $('hdPx').className = 'px '+cls;
   $('hdChg').textContent = (chg>0?'+':'')+fmtP(chg)+'  ('+(chg>0?'+':'')+pct.toFixed(2)+'%)';
   $('hdChg').className = 'chg '+cls;
-  $('ifN').textContent = src.name+' ('+src.disp+')';
+  $('ifN').textContent = src.name+' ('+disp+')';
   const per = S.period==='D'?'日线':(S.period==='W'?'周线':'月线');
   $('ifP').textContent = per+'  O '+fmtP(rs.o[i])+'  H '+fmtP(rs.h[i])+'  L '+fmtP(rs.l[i])+'  C '+fmtP(rs.c[i]);
   $('ifP').className = cls;
@@ -404,7 +442,12 @@ function updateHeader(hoverIdx){
 }
 
 /* ================= 7. 切换标的 ================= */
-function switchKey(k){
+async function switchKey(k){
+  if(!SYM[k]){
+    $('hdName').textContent = '加载数据中…';
+    const ok = await ensureData(k);
+    if(!ok){ $('hdName').textContent = '加载失败'; return; }
+  }
   S.key = k; S.sel=-1; S.pending=null; cancelMode();
   uiPrefSave();
   render();
@@ -422,13 +465,45 @@ function sidebarData(){
     return {k,name:d.name,disp:d.disp,group:d.group,c,pct};
   }).filter(Boolean);
 }
+function buildBig(){
+  if(BIG) return BIG;
+  BIG = {美股:[], 美股ETF:[], 港股:[]};
+  for(const k in INDEX){
+    const sid = INDEX[k][2];
+    if(!sid || sid==='PENDING') continue;
+    if(sid.indexOf('etf_')===0) BIG['美股ETF'].push(k);
+    else if(sid.indexOf('us_')===0) BIG['美股'].push(k);
+    else if(sid.indexOf('hk_')===0) BIG['港股'].push(k);
+  }
+  for(const g in BIG) BIG[g].sort();
+  return BIG;
+}
+let BIG = null;
+function rowHTML(key, disp, name, sym){
+  let pr='', pc='';
+  if(sym){
+    const n=sym.t.length, c=sym.c[n-1], prev=n>1?sym.c[n-2]:sym.o[n-1];
+    const pct=prev?(c-prev)/prev*100:0;
+    const cls=pct>0?'u':(pct<0?'d':'n');
+    pr=`<span class="pr ${cls}">${fmtP(c)}</span><span class="pc ${cls}">${pct>0?'+':''}${pct.toFixed(2)}%</span>`;
+  } else pr='<span class="pr n">·</span><span class="pc n"></span>';
+  return `<span class="nm">${name}</span><span class="cd">${disp}</span>${pr}${pc}`;
+}
 function buildSidebar(filter){
   const list=$('sList'); list.innerHTML='';
-  const items = sidebarData();
   const f = filter? filter.toLowerCase():'';
-  const match = it => !f || it.name.toLowerCase().includes(f) || it.disp.toLowerCase().includes(f) || it.k.toLowerCase().includes(f);
+  const addRow=(key,disp,name,body,sym)=>{
+    const r=document.createElement('div');
+    r.className='srow'+(key===S.key?' on':'');
+    r.innerHTML=rowHTML(key,disp,name,sym);
+    r.onclick=()=>switchKey(key);
+    body.appendChild(r);
+  };
+  // 1) 精选分组
+  const items = sidebarData();
+  const matchSel = it => !f || it.name.toLowerCase().includes(f) || it.disp.toLowerCase().includes(f) || it.k.toLowerCase().includes(f);
   GROUPS.forEach(g=>{
-    const rows = items.filter(it=>it.group===g && match(it));
+    const rows = items.filter(it=>it.group===g && matchSel(it));
     if(!rows.length) return;
     const gd = document.createElement('div');
     gd.className='grp'+(f?'':' '+(LS.get('tvbd_grp_'+g,'')==='c'?'closed':''));
@@ -448,6 +523,59 @@ function buildSidebar(filter){
     });
     list.appendChild(body);
   });
+  // 2) 全市场大分组
+  if(!INDEX) return;
+  const big = buildBig();
+  const BIGDEF = [['美股', big['美股'], 'tvbd_big_us'], ['美股ETF', big['美股ETF'], 'tvbd_big_etf'], ['港股', big['港股'], 'tvbd_big_hk']];
+  BIGDEF.forEach(([g, keys, lskey])=>{
+    if(!keys.length) return;
+    let rows;
+    if(f){
+      rows = keys.filter(k=> k.toLowerCase().includes(f) || INDEX[k][1].toLowerCase().includes(f) || INDEX[k][0].toLowerCase().includes(f)).slice(0, 60);
+    } else {
+      rows = null;
+    }
+    if(!rows && !f) {
+      // 无搜索: 折叠标题+提示
+      const closed = LS.get(lskey,'c')==='c';
+      const gd=document.createElement('div');
+      gd.className='grp'+(closed?' closed':'');
+      gd.innerHTML=`<span>${g} (${keys.length})</span><span class="arw">▾</span>`;
+      const body=document.createElement('div');
+      body.style.display=closed?'none':'block';
+      if(closed){
+        gd.onclick=()=>{ const c2=gd.classList.toggle('closed'); LS.set(lskey,c2?'c':'o'); body.style.display=c2?'none':'block'; if(!c2) renderBigBody(body,keys.slice(0,150),g); };
+        list.appendChild(gd); list.appendChild(body);
+        const tip=document.createElement('div');
+        tip.style.cssText='padding:6px 10px;font-size:10px;color:var(--muted)';
+        tip.textContent='展开显示前150只 · 或在顶部搜索全市场';
+        body.appendChild(tip);
+      } else {
+        gd.onclick=()=>{ const c2=gd.classList.toggle('closed'); LS.set(lskey,c2?'c':'o'); body.style.display=c2?'none':'block'; };
+        list.appendChild(gd); list.appendChild(body);
+        renderBigBody(body, keys.slice(0,150), g);
+        const tip=document.createElement('div');
+        tip.style.cssText='padding:6px 10px;font-size:10px;color:var(--muted)';
+        tip.textContent='已显示前150只 · 搜索可查全部';
+        body.appendChild(tip);
+      }
+      return;
+    }
+    if(!rows || !rows.length) return;
+    const gd=document.createElement('div');
+    gd.className='grp';
+    gd.innerHTML=`<span>${g} 匹配${rows.length}${rows.length>=60?'+':''}</span><span class="arw">▾</span>`;
+    const body=document.createElement('div');
+    gd.onclick=()=>{ body.style.display=body.style.display==='none'?'block':'none'; };
+    list.appendChild(gd); list.appendChild(body);
+    renderBigBody(body, rows, g);
+  });
+  function renderBigBody(body, keys, g){
+    keys.forEach(k=>{
+      const [disp,name,sid]=INDEX[k];
+      addRow(k, disp, name, body, SYM[k]);
+    });
+  }
 }
 
 /* ================= 9. 画线系统 ================= */
@@ -638,6 +766,7 @@ function loadScript(url, charset, cb){
 function refreshLive(){
   const codes=[];
   ORDER.forEach(k=>{ const c=qcode(k); if(c) codes.push([k,c]); });
+  if(SYM[S.key] && !codes.some(x=>x[0]===S.key)){ const c=qcode(S.key); if(c) codes.push([S.key,c]); }
   // 带点代码需预置宿主对象
   codes.forEach(([k,c])=>{ if(c.indexOf('.')>0){ const base='v_'+c.split('.')[0]; try{ window[base]=window[base]||{}; }catch(e){} } });
   const chunks=[];
