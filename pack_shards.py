@@ -9,6 +9,7 @@ KEEP = 500
 SHARD_BUDGET = 14e6
 
 prog = json.load(open(os.path.join(D, "progress.json")))
+fails = set(k for k, v in prog.items() if v == "FAIL")
 
 # 先从已有分片文件回填cache(etf批旧逻辑无cache, 数据在flush产物里)
 import re
@@ -29,19 +30,7 @@ for fp in [f for f in os.listdir(D) if f.startswith("tvdata_") and f.endswith(".
     except Exception as e:
         print(f"回填失败 {fp}: {e}")
 
-# 收集全部数据
-by_sid = defaultdict(dict)
-n_cache = 0
-for k, sid in prog.items():
-    if sid == "FAIL" or sid == "PENDING": continue
-    fp = os.path.join(D, "cache", k + ".json")
-    if os.path.exists(fp):
-        obj = json.load(open(fp))
-        by_sid[sid][k] = obj
-        n_cache += 1
-print(f"cache命中 {n_cache}/{len([v for v in prog.values() if v not in ('FAIL','PENDING')])}")
-
-# 重打包: 按预算滚动分片(继承原sid序号结构)
+# 以cache为准全量打包(多进程并发曾冲掉progress映射, cache是唯一可信数据源)
 mapping = {}
 shard_seq = {}   # group -> 当前序号
 cur = {}         # group -> [sid, size, dict]
@@ -59,7 +48,7 @@ def flush_one(g):
     for k in obj: mapping[k] = sid
 
 # 排序保证稳定: etf在前 us hk在后, key字典序
-all_keys = sorted(k for k in prog if prog[k] not in ("FAIL", "PENDING") and os.path.exists(os.path.join(D, "cache", k + ".json")))
+all_keys = sorted(k[:-5] for k in os.listdir(os.path.join(D, "cache")) if k.endswith(".json"))
 for k in all_keys:
     g = "etf" if k.startswith("etf") else k[:2] if k.startswith("hk") else "us"
     if g not in cur:
@@ -79,7 +68,9 @@ for k in all_keys:
 for g in groups_order:
     flush_one(g)
 
-# 更新progress映射
-prog.update(mapping)
-json.dump(prog, open(os.path.join(D, "progress.json"), "w"))
-print(f"打包完成: {len(mapping)}标的 -> {len(groups_order)}组")
+# 重建progress映射: OK来自打包结果, FAIL来自旧的失败记录
+newp = dict(mapping)
+for k in fails:
+    if k not in newp: newp[k] = "FAIL"
+json.dump(newp, open(os.path.join(D, "progress.json"), "w"))
+print(f"打包完成: {len(mapping)}标的 -> {len(groups_order)}组, FAIL保留 {len(fails & set(newp)) if fails else 0}")

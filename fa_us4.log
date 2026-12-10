@@ -4,3 +4,7 @@
 [WARN] 连续失败15 最近:['usAACP', 'usAACPR', 'usAACPU']
 
 [WARN] 连续失败30 最近:['usAAUC', 'usAB', 'usABAT']
+
+[WARN] 连续失败45 最近:['usABR^D', 'usABR^E', 'usABR^F']
+
+[WARN] 连续失败60 最近:['usACAD', 'usACB', 'usACCL']

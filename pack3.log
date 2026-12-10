@@ -1,0 +1,17 @@
+回填 tvdata_etf_0.js: 1924标的
+回填 tvdata_hk_0.js: 60标的
+回填 tvdata_hk_1.js: 1274标的
+回填 tvdata_us_0.js: 570标的
+回填 tvdata_us_1.js: 1918标的
+回填 tvdata_us_2.js: 1896标的
+回填 tvdata_us_3.js: 296标的
+[SHARD] etf_0: 2029标的 13.1MB
+[SHARD] etf_1: 2011标的 12.9MB
+[SHARD] hk_0: 1824标的 8.8MB
+[SHARD] us_0: 1901标的 13.9MB
+[SHARD] us_1: 1914标的 13.9MB
+[SHARD] us_2: 1929标的 13.8MB
+[SHARD] etf_2: 1445标的 9.3MB
+[SHARD] hk_1: 1343标的 5.8MB
+[SHARD] us_3: 1401标的 10.4MB
+打包完成: 15797标的 -> 3组, FAIL保留 3574

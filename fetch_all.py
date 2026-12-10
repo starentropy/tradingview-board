@@ -38,12 +38,15 @@ def tx_fetch(code, fq):
 
 def nd_fetch(sym, cls="etf"):
     url = f"https://api.nasdaq.com/api/quote/{sym}/historical?assetclass={cls}&fromdate=2023-01-01&todate=2030-01-01&limit=9999"
-    for w in [2, 5, 10]:
+    for w in [0, 1]:
         try:
             txt = curl(url, noproxy=True)
             d = json.loads(txt)
             tbl = ((d.get("data") or {}).get("tradesTable") or {})
-            return tbl.get("rows") or []
+            rows = tbl.get("rows") or []
+            if not rows and d.get("data") is None:
+                return []   # 确认无数据, 不重试
+            return rows
         except Exception:
             time.sleep(w)
     return []
@@ -193,7 +196,7 @@ def main():
                 if rows: obj = norm_nd(rows)
             time.sleep(2.2)
         else:
-            rows = nd_fetch(code, "etf" if key.startswith("etf") else "stocks")
+            rows = nd_fetch(disp, "etf" if key.startswith("etf") else "stocks")
             if rows: obj = norm_nd(rows)
             time.sleep(1.0)
         gkey = "etf" if key.startswith("etf") else key[:2]
@@ -215,9 +218,9 @@ def main():
         else:
             fails.append(key)
             prog[key] = "FAIL"
-            if len(fails) >= 10 and fails[-1] == key:
-                print(f"连续失败{len(fails)}, 冷却30s", flush=True)
-                time.sleep(30)
+            if len(fails) >= 25 and fails[-1] == key:
+                print(f"连续失败{len(fails)}, 冷却10s", flush=True)
+                time.sleep(10)
     save_progress()
     mapping = shards.flush()
     prog.update(mapping)

@@ -1,0 +1,6 @@
+etf完成, 启动us nd 3进程
+./chain2.sh: line 17: 21185 Killed                  nohup python3 -u fetch_all.py us nd 0/3 > fa_us13a.log 2>&1
+./chain2.sh: line 17: 21186 Killed                  nohup python3 -u fetch_all.py us nd 1/3 > fa_us13b.log 2>&1
+./chain2.sh: line 17: 21187 Killed                  nohup python3 -u fetch_all.py us nd 2/3 > fa_us13c.log 2>&1
+启动hk批
+chain2全部结束
