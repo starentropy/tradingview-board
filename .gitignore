@@ -3,3 +3,5 @@ fetch.log
 rs_*.log
 resupply.py
 __pycache__/
+progress.json
+tvdata_*.js
