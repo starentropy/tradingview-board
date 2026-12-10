@@ -14,8 +14,10 @@ SHARD_BUDGET = 14e6  # 每片b64字节数预算
 PROG = os.path.join(D, "progress.json")
 prog = json.load(open(PROG)) if os.path.exists(PROG) else {}
 
-def curl(url, noproxy=False, gbk=False):
-    cmd = ["curl","-s","-m","15",url] + (["--noproxy","*"] if noproxy else [])
+def curl(url, noproxy=False, gbk=False, plain=False):
+    cmd = ["curl","-s","-m","20",url] + (["--noproxy","*"] if noproxy else [])
+    if not plain:
+        cmd += ["-H","User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36","-H","Accept: application/json","-H","Referer: https://www.nasdaq.com/"]
     r = subprocess.run(cmd, capture_output=True, timeout=20)
     return r.stdout.decode("gbk" if gbk else "utf-8", errors="ignore")
 
@@ -34,11 +36,11 @@ def tx_fetch(code, fq):
             time.sleep(w)
     return None
 
-def nd_fetch(sym):
-    url = f"https://api.nasdaq.com/api/quote/{sym}/historical?assetclass=etf&fromdate=2023-01-01&todate=2030-01-01&limit=9999"
+def nd_fetch(sym, cls="etf"):
+    url = f"https://api.nasdaq.com/api/quote/{sym}/historical?assetclass={cls}&fromdate=2023-01-01&todate=2030-01-01&limit=9999"
     for w in [2, 5, 10]:
         try:
-            txt = curl(url)
+            txt = curl(url, noproxy=True)
             d = json.loads(txt)
             tbl = ((d.get("data") or {}).get("tradesTable") or {})
             return tbl.get("rows") or []
@@ -50,14 +52,14 @@ def exchange_map():
     """nasdaqtrader官方文件 -> {SYMBOL: suffix}"""
     m = {}
     try:
-        txt = curl("https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt")
+        txt = open("nasdaqlisted.txt", encoding="utf-8").read()
         for line in txt.split("\n")[1:]:
             f = line.split("|")
             if len(f) > 2 and f[0] and f[0] != "File Creation Time":
                 m[f[0]] = ".OQ"
-    except Exception: pass
+    except Exception as e: print("nasdaqlisted读取失败:", e)
     try:
-        txt = curl("https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt")
+        txt = open("otherlisted.txt", encoding="utf-8").read()
         for line in txt.split("\n")[1:]:
             f = line.split("|")
             if len(f) > 3 and f[0] and f[0] != "File Creation Time":
@@ -143,62 +145,75 @@ def main():
         return cur_sid
 
     def save_progress():
-        json.dump(prog, open(PROG, "w"))
+        # 多批并发: 先读磁盘最新, 合并本批进度再写回, 避免互相覆盖
+        try:
+            cur = json.load(open(PROG)) if os.path.exists(PROG) else {}
+        except Exception:
+            cur = {}
+        cur.update(prog)
+        json.dump(cur, open(PROG, "w"))
 
     items = []
     if only in ("us", "all"):
         for r in uni["us"]:
             s = r["c"]
             key = "us" + s.replace(".", "_")
-            items.append(("tx", key, s + exmap.get(s, ".OQ"), r["n"], "qfq"))
-    if only in ("hk", "all"):
-        for r in uni["hk"]:
-            key = "hk" + r["c"]
-            items.append(("tx", key, "hk" + r["c"], r["n"], "qfq"))
+            if key in done_keys: continue
+            qq = "us" + s + exmap.get(s, ".OQ")
+            items.append((key, qq, s, r["n"], "tx"))
     if only in ("etf", "all"):
         for r in uni["usetf"]:
-            key = "us" + r["c"].replace(".", "_")
-            items.append(("nd", key, r["c"], r["n"] or r["c"], None))
+            s = r["c"]
+            key = "etf" + s.replace(".", "_")
+            if key in done_keys: continue
+            items.append((key, s, s, r["n"], "nd"))
+    if only in ("hk", "all"):
+        for r in uni["hk"]:
+            s = r["c"]
+            key = "hk" + s
+            if key in done_keys: continue
+            items.append((key, "hk" + s, s, r["n"], "tx"))
+    print(f"待处理 {len(items)} (已完成跳过 {len(done_keys)})", flush=True)
 
-    n = len(items)
-    print(f"待处理 {n} (已完成跳过 {len([1 for _,k,_,_,_ in items if k in done_keys])})")
+    GROUP = {"us": "美股", "etf": "美股ETF", "hk": "港股"}
     ok = 0
-    for i, (src, key, qqcode, name, fq) in enumerate(items):
-        if key in done_keys:
-            continue
+    for i, (key, code, disp, name, src) in enumerate(items):
         obj = None
         if src == "tx":
-            arr = tx_fetch(qqcode, fq)
+            arr = tx_fetch(code, "qfq")
             if arr: obj = norm_tx(arr)
+            if not obj and key.startswith("us"):
+                rows = nd_fetch(disp, "stocks")
+                if rows: obj = norm_nd(rows)
             time.sleep(0.8)
         else:
-            rows = nd_fetch(qqcode)
+            rows = nd_fetch(code)
             if rows: obj = norm_nd(rows)
-            time.sleep(1.2)
-        if not obj:
-            fails.append(key); prog[key] = "FAIL"
-            if len(fails) % 15 == 0:
-                print(f"\n[WARN] 连续失败{len(fails)} 最近:{fails[-3:]}", flush=True)
-                time.sleep(45)
-            continue
-        fails = []  # 成功即重置连续失败计数
-        sid = budget_key(len(json.dumps(obj)) * 0.45)
-        obj["name"] = name
-        d2 = qqcode[2:]
-        if d2.endswith(".OQ") or d2.endswith(".N"): d2 = d2[:-3]
-        obj["disp"] = d2.replace("_",".")
-        obj["group"] = {"us":"美股","hk":"港股","etf":"美股ETF"}[only if only!="all" else ("us" if key.startswith("us") and src=="tx" else ("hk" if key.startswith("hk") else "etf"))]
-        shards.put(sid, key, obj, len(json.dumps(obj))*0.45)
-        prog[key] = sid; ok += 1
-        if ok % 20 == 0:
-            save_progress()
-            print(f"\r[{i+1}/{n}] 完成{ok} 失败{len(fails)}", end="", flush=True)
+            time.sleep(1.0)
+        gkey = "etf" if key.startswith("etf") else key[:2]
+        if obj:
+            obj["name"] = name
+            obj["disp"] = disp
+            obj["group"] = GROUP[gkey]
+            est = len(json.dumps(obj, ensure_ascii=False)) // 3
+            sid = budget_key(est)
+            shards.put(sid, key, obj, est)
+            prog[key] = sid
+            ok += 1
+            if ok % 20 == 0:
+                save_progress()
+                print(f"[{ok}/{len(items)}] 完成{ok} 失败{len(fails)}", flush=True)
+        else:
+            fails.append(key)
+            prog[key] = "FAIL"
+            if len(fails) >= 10 and fails[-1] == key:
+                print(f"连续失败{len(fails)}, 冷却30s", flush=True)
+                time.sleep(30)
     save_progress()
     mapping = shards.flush()
-    # 合并映射到 progress
-    for k, v in mapping.items(): prog[k] = v
+    prog.update(mapping)
     save_progress()
-    print(f"\n完成: 成功{ok} 失败{len(fails)}")
+    print(f"全部完成: 成功{ok} 失败{len(fails)}", flush=True)
 
 if __name__ == "__main__":
     main()

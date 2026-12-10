@@ -23,10 +23,13 @@ def build_index(data):
         sid = prog.get(key, "PENDING")
         idx[key] = [r["c"], r["n"], "" if sid == "PENDING" or sid == "FAIL" else sid]
     for r in uni["usetf"]:
-        key = "us" + r["c"].replace(".", "_")
+        code = r["c"]
+        key = "etf" + code.replace(".", "_")
         if key in idx: continue
+        # 精选内已含同代码ETF(us前缀全历史内嵌), 不重复列出
+        if ("us" + code.replace(".", "_")) in data: continue
         sid = prog.get(key, "PENDING")
-        idx[key] = [r["c"], r["n"], "" if sid == "PENDING" or sid == "FAIL" else sid]
+        idx[key] = [code, r["n"], "" if sid == "PENDING" or sid == "FAIL" else sid]
     for r in uni["hk"]:
         key = "hk" + r["c"]
         if key in idx: continue
